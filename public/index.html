@@ -5,27 +5,34 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Service Worker プロキシ</title>
   <style>
-    body { font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: #f5f5f5; }
+    html, body { height: 100%; margin: 0; font-family: sans-serif; background: #f5f5f5; }
+    #setup { display: flex; justify-content: center; align-items: center; height: 100%; }
     .box { background: white; padding: 24px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); width: 90%; max-width: 500px; }
     h2 { margin-top: 0; }
     form { display: flex; gap: 8px; }
     input[type="url"] { flex: 1; padding: 8px; font-size: 16px; }
     button { padding: 8px 16px; font-size: 16px; cursor: pointer; }
     #status { margin-top: 12px; font-size: 14px; color: #555; }
+    #viewer { display: none; width: 100%; height: 100%; border: none; }
   </style>
 </head>
 <body>
-  <div class="box">
-    <h2>Service Worker プロキシ</h2>
-    <form id="proxyForm">
-      <input type="url" id="urlInput" placeholder="https://example.com" required>
-      <button type="submit">開く</button>
-    </form>
-    <div id="status">Service Worker を準備中...</div>
+  <div id="setup">
+    <div class="box">
+      <h2>Service Worker プロキシ</h2>
+      <form id="proxyForm">
+        <input type="url" id="urlInput" placeholder="https://example.com" required>
+        <button type="submit">開く</button>
+      </form>
+      <div id="status">Service Worker を準備中...</div>
+    </div>
   </div>
+  <iframe id="viewer"></iframe>
 
   <script>
     const statusEl = document.getElementById("status");
+    const setupEl = document.getElementById("setup");
+    const viewerEl = document.getElementById("viewer");
 
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js")
@@ -36,15 +43,25 @@
         .catch((err) => {
           statusEl.textContent = "Service Worker の登録に失敗: " + err.message;
         });
-    } else {
-      statusEl.textContent = "このブラウザは Service Worker に対応していません。";
     }
 
-    document.getElementById("proxyForm").addEventListener("submit", (e) => {
+    document.getElementById("proxyForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const target = document.getElementById("urlInput").value.trim();
-      if (target) {
-        location.href = "/proxy?url=" + encodeURIComponent(target);
+      if (!target) return;
+
+      statusEl.textContent = "読み込み中...";
+      try {
+        // URLの後ろに付けず、裏側のヘッダーでURLを送る
+        const res = await fetch("/proxy", {
+          headers: { "x-target-url": target }
+        });
+        const html = await res.text();
+        setupEl.style.display = "none";
+        viewerEl.style.display = "block";
+        viewerEl.srcdoc = html;
+      } catch (err) {
+        statusEl.textContent = "エラー: " + err.message;
       }
     });
   </script>
