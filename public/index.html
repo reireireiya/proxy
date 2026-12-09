@@ -3,30 +3,37 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Service Worker プロキシ</title>
+  <title>無題のドキュメント - Google ドキュメント</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='15' fill='%234285F4'/><rect x='25' y='30' width='50' height='8' fill='white'/><rect x='25' y='46' width='50' height='8' fill='white'/><rect x='25' y='62' width='35' height='8' fill='white'/></svg>">
   <style>
-    html, body { height: 100%; margin: 0; font-family: sans-serif; background: #f5f5f5; }
-    #setup { display: flex; justify-content: center; align-items: center; height: 100%; }
-    .box { background: white; padding: 24px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); width: 90%; max-width: 500px; }
-    h2 { margin-top: 0; }
-    form { display: flex; gap: 8px; }
-    input[type="url"] { flex: 1; padding: 8px; font-size: 16px; }
-    button { padding: 8px 16px; font-size: 16px; cursor: pointer; }
-    #status { margin-top: 12px; font-size: 14px; color: #555; }
+    html, body { height: 100%; margin: 0; font-family: sans-serif; background: #f8f9fa; }
+    #setup { display: flex; flex-direction: column; height: 100%; }
+    .toolbar { background: #fff; border-bottom: 1px solid #dadce0; padding: 10px 20px; display: flex; align-items: center; gap: 12px; }
+    .doc-title { font-size: 16px; color: #202124; font-weight: bold; }
+    .paper { background: #fff; width: 90%; max-width: 720px; margin: 24px auto; padding: 40px; box-shadow: 0 1px 3px rgba(0,0,0,0.12); flex: 1; }
+    textarea { width: 100%; height: 220px; border: none; outline: none; font-size: 15px; line-height: 1.6; resize: none; }
+    .secret-bar { margin-top: 20px; border-top: 1px dashed #e0e0e0; padding-top: 12px; display: flex; gap: 8px; }
+    input[type="url"] { flex: 1; padding: 6px 10px; border: 1px solid #dadce0; border-radius: 4px; font-size: 14px; }
+    button { padding: 6px 14px; background: #1a73e8; color: white; border: none; border-radius: 4px; cursor: pointer; }
+    #status { margin-top: 8px; font-size: 12px; color: #5f6368; }
     #viewer { display: none; width: 100%; height: 100%; border: none; }
   </style>
 </head>
 <body>
   <div id="setup">
-    <div class="box">
-      <h2>Service Worker プロキシ</h2>
-      <form id="proxyForm">
-        <input type="url" id="urlInput" placeholder="https://example.com" required>
+    <div class="toolbar">
+      <span class="doc-title">無題のドキュメント</span>
+    </div>
+    <div class="paper">
+      <textarea placeholder="ここに入力..."></textarea>
+      <form id="proxyForm" class="secret-bar">
+        <input type="url" id="urlInput" placeholder="https://..." required>
         <button type="submit">開く</button>
       </form>
-      <div id="status">Service Worker を準備中...</div>
+      <div id="status">準備中...</div>
     </div>
   </div>
+
   <iframe id="viewer"></iframe>
 
   <script>
@@ -37,32 +44,18 @@
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js")
         .then(() => navigator.serviceWorker.ready)
-        .then(() => {
-          statusEl.textContent = "準備完了！URLを入力して開けます。";
-        })
-        .catch((err) => {
-          statusEl.textContent = "Service Worker の登録に失敗: " + err.message;
-        });
+        .then(() => { statusEl.textContent = "保存済み"; })
+        .catch((err) => { statusEl.textContent = "エラー: " + err.message; });
     }
 
-    document.getElementById("proxyForm").addEventListener("submit", async (e) => {
+    document.getElementById("proxyForm").addEventListener("submit", (e) => {
       e.preventDefault();
       const target = document.getElementById("urlInput").value.trim();
       if (!target) return;
 
-      statusEl.textContent = "読み込み中...";
-      try {
-        // URLの後ろに付けず、裏側のヘッダーでURLを送る
-        const res = await fetch("/proxy", {
-          headers: { "x-target-url": target }
-        });
-        const html = await res.text();
-        setupEl.style.display = "none";
-        viewerEl.style.display = "block";
-        viewerEl.srcdoc = html;
-      } catch (err) {
-        statusEl.textContent = "エラー: " + err.message;
-      }
+      setupEl.style.display = "none";
+      viewerEl.style.display = "block";
+      viewerEl.src = "/proxy?url=" + encodeURIComponent(target);
     });
   </script>
 </body>
