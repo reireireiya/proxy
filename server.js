@@ -17,9 +17,10 @@ const EXCLUDED_HEADERS = new Set([
 ]);
 
 app.all("/proxy", async (req, res) => {
-  const targetUrl = req.query.url;
+  // URLの後ろ(?url=...)ではなく、裏側の専用ヘッダーから取得する
+  const targetUrl = req.headers["x-target-url"] || req.query.url;
   if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
-    return res.status(400).send("http:// または https:// で始まるURLを指定してください。");
+    return res.status(400).send("URLが正しく指定されていません。");
   }
 
   try {
