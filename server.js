@@ -1,15 +1,18 @@
-
-
 const express = require("express");
-const compression = require("compression");
 const path = require("path");
 const { Readable } = require("stream");
+
+let compression = null;
+try {
+  compression = require("compression");
+} catch (e) {}
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// 重いUnityデータでCPUが詰まらないよう低負荷モードで圧縮
-app.use(compression({ level: 1 }));
+if (compression) {
+  app.use(compression({ level: 1 }));
+}
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "1d" }));
 app.use(express.raw({ type: "*/*", limit: "20mb" }));
 
@@ -46,7 +49,6 @@ function buildHelperScript(finalUrl) {
     }
   }
 
-  // JSで動的に作られるiframeのsrcもプロキシ経由にする
   const desc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src");
   if (desc && desc.set) {
     Object.defineProperty(HTMLIFrameElement.prototype, "src", {
@@ -63,7 +65,6 @@ function buildHelperScript(finalUrl) {
     return origSetAttr.call(this, name, value);
   };
 
-  // 後から追加されるiframeを監視して書き換える
   const fixNode = (node) => {
     if (!node || node.nodeType !== 1) return;
     if (node.tagName === "IFRAME") {
@@ -80,7 +81,6 @@ function buildHelperScript(finalUrl) {
     for (const m of muts) m.addedNodes.forEach(fixNode);
   }).observe(document.documentElement, { childList: true, subtree: true });
 
-  // ゲーム一覧などのリンククリックもプロキシ内で移動させる
   document.addEventListener("click", function(e) {
     const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
     if (!a) return;
@@ -101,6 +101,15 @@ app.all("/proxy", async (req, res) => {
 
   try {
     const parsedTarget = new URL(targetUrl);
+    const isUnityStorage = !parsedTarget.hostname.includes("unityroom.com") &&
+      (req.headers["referer"] || "").includes("unityroom.com");
+    const fakeReferer = isUnityStorage
+      ? "https://unityroom.com/"
+      : parsedTarget.origin + "/";
+    const fakeOrigin = isUnityStorage
+      ? "https://unityroom.com"
+      : parsedTarget.origin;
+
     const fetchOptions = {
       method: req.method,
       headers: {
@@ -108,8 +117,8 @@ app.all("/proxy", async (req, res) => {
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "Accept": req.headers["accept"] || "*/*",
         "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
-        "Referer": parsedTarget.origin + "/",
-        "Origin": parsedTarget.origin,
+        "Referer": fakeReferer,
+        "Origin": fakeOrigin,
       },
       redirect: "follow",
     };
@@ -139,7 +148,6 @@ app.all("/proxy", async (req, res) => {
     const pathname = new URL(finalUrl).pathname.toLowerCase();
     const contentType = upstream.headers.get("content-type") || "";
 
-    // Unity WebGLの圧縮ファイル(.wasm.gz / .js.gz等)の種別を補正
     if (/\.wasm(\.gz|\.br)?$/i.test(pathname)) {
       res.setHeader("Content-Type", "application/wasm");
     } else if (/\.js(\.gz|\.br)?$/i.test(pathname)) {
@@ -149,7 +157,6 @@ app.all("/proxy", async (req, res) => {
     if (contentType.includes("text/html")) {
       let html = await upstream.text();
 
-      // HTML内に最初からあるiframeのsrcをプロキシ経由に書き換える
       html = html.replace(
         /(<iframe\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2/gi,
         (match, prefix, quote, srcVal) => {
@@ -175,7 +182,6 @@ app.all("/proxy", async (req, res) => {
       return res.send(html);
     }
 
-    // Unityデータや画像などをブラウザに一時保存させる
     if (
       req.method === "GET" &&
       /(image\/|font\/|text\/css|javascript|application\/wasm|octet-stream)/i.test(contentType)
