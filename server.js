@@ -2,17 +2,9 @@ const express = require("express");
 const path = require("path");
 const { Readable } = require("stream");
 
-let compression = null;
-try {
-  compression = require("compression");
-} catch (e) {}
-
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-if (compression) {
-  app.use(compression({ level: 1 }));
-}
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "1d" }));
 app.use(express.raw({ type: "*/*", limit: "20mb" }));
 
@@ -36,6 +28,7 @@ function buildHelperScript(finalUrl) {
   if (window.__proxyPatched) return;
   window.__proxyPatched = true;
   const BASE = ${JSON.stringify(finalUrl)};
+
   function toProxy(u) {
     if (!u || typeof u !== "string") return u;
     const t = u.trim();
@@ -49,6 +42,33 @@ function buildHelperScript(finalUrl) {
     }
   }
 
+  // Unityのゲームデータ取得(fetch / XHR)を確実にプロキシ経由にする
+  const origFetch = window.fetch;
+  if (origFetch) {
+    window.fetch = function(input, init) {
+      if (typeof input === "string") {
+        return origFetch.call(this, toProxy(input), init);
+      }
+      if (input && typeof input === "object" && typeof input.url === "string") {
+        const nextUrl = toProxy(input.url);
+        if (nextUrl !== input.url) {
+          return origFetch.call(this, new Request(nextUrl, input), init);
+        }
+      }
+      return origFetch.call(this, input, init);
+    };
+  }
+
+  const origOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(method, url) {
+    const args = Array.prototype.slice.call(arguments);
+    if (typeof url === "string") {
+      args[1] = toProxy(url);
+    }
+    return origOpen.apply(this, args);
+  };
+
+  // 動的に作られるiframeのsrcをプロキシ経由にする
   const desc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src");
   if (desc && desc.set) {
     Object.defineProperty(HTMLIFrameElement.prototype, "src", {
@@ -81,6 +101,7 @@ function buildHelperScript(finalUrl) {
     for (const m of muts) m.addedNodes.forEach(fixNode);
   }).observe(document.documentElement, { childList: true, subtree: true });
 
+  // ページ内のリンク移動もプロキシ内に保つ
   document.addEventListener("click", function(e) {
     const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
     if (!a) return;
@@ -101,12 +122,17 @@ app.all("/proxy", async (req, res) => {
 
   try {
     const parsedTarget = new URL(targetUrl);
-    const isUnityStorage = !parsedTarget.hostname.includes("unityroom.com") &&
-      (req.headers["referer"] || "").includes("unityroom.com");
-    const fakeReferer = isUnityStorage
+    const refHeader = req.headers["referer"] || "";
+    const isUnityAsset =
+      !parsedTarget.hostname.includes("unityroom.com") &&
+      (refHeader.includes("unityroom") ||
+        parsedTarget.hostname.includes("object-storage") ||
+        parsedTarget.hostname.includes("cloudfront"));
+
+    const fakeReferer = isUnityAsset
       ? "https://unityroom.com/"
       : parsedTarget.origin + "/";
-    const fakeOrigin = isUnityStorage
+    const fakeOrigin = isUnityAsset
       ? "https://unityroom.com"
       : parsedTarget.origin;
 
@@ -135,70 +161,3 @@ app.all("/proxy", async (req, res) => {
     }
 
     const upstream = await fetch(targetUrl, fetchOptions);
-    res.status(upstream.status);
-
-    upstream.headers.forEach((value, key) => {
-      if (!EXCLUDED_HEADERS.has(key.toLowerCase())) {
-        res.setHeader(key, value);
-      }
-    });
-    res.setHeader("Access-Control-Allow-Origin", "*");
-
-    const finalUrl = upstream.url || targetUrl;
-    const pathname = new URL(finalUrl).pathname.toLowerCase();
-    const contentType = upstream.headers.get("content-type") || "";
-
-    if (/\.wasm(\.gz|\.br)?$/i.test(pathname)) {
-      res.setHeader("Content-Type", "application/wasm");
-    } else if (/\.js(\.gz|\.br)?$/i.test(pathname)) {
-      res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-    }
-
-    if (contentType.includes("text/html")) {
-      let html = await upstream.text();
-
-      html = html.replace(
-        /(<iframe\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2/gi,
-        (match, prefix, quote, srcVal) => {
-          const t = srcVal.trim();
-          if (/^(about:|javascript:|data:|blob:|\/proxy\?)/i.test(t)) {
-            return match;
-          }
-          try {
-            const abs = new URL(t, finalUrl).href;
-            return `${prefix}${quote}/proxy?url=${encodeURIComponent(abs)}${quote}`;
-          } catch {
-            return match;
-          }
-        }
-      );
-
-      const inject = `<base href="${finalUrl}">\n${buildHelperScript(finalUrl)}`;
-      if (/<head[^>]*>/i.test(html)) {
-        html = html.replace(/<head[^>]*>/i, (match) => `${match}\n${inject}`);
-      } else {
-        html = inject + html;
-      }
-      return res.send(html);
-    }
-
-    if (
-      req.method === "GET" &&
-      /(image\/|font\/|text\/css|javascript|application\/wasm|octet-stream)/i.test(contentType)
-    ) {
-      res.setHeader("Cache-Control", "public, max-age=86400");
-    }
-
-    if (upstream.body) {
-      Readable.fromWeb(upstream.body).pipe(res);
-    } else {
-      res.end();
-    }
-  } catch (err) {
-    res.status(502).send("読み込みに失敗しました: " + err.message);
-  }
-});
-
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
