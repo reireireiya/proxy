@@ -14,6 +14,11 @@ async function forwardRequest(originalRequest, targetUrl) {
     redirect: "follow",
   };
 
+  // server.js側でunityroom経由と判定できるよう元のページURLを引き継ぐ
+  if (originalRequest.referrer && originalRequest.referrer.startsWith(self.location.origin)) {
+    init.referrer = originalRequest.referrer;
+  }
+
   for (const h of ["content-type", "accept", "range"]) {
     const val = originalRequest.headers.get(h);
     if (val) init.headers[h] = val;
@@ -29,6 +34,11 @@ async function forwardRequest(originalRequest, targetUrl) {
 self.addEventListener("fetch", (event) => {
   const reqUrl = new URL(event.request.url);
 
+  // http/https以外（data: や blob: など）はそのまま通す
+  if (reqUrl.protocol !== "http:" && reqUrl.protocol !== "https:") {
+    return;
+  }
+
   // プロキシ自身のファイルはそのまま通す
   if (
     reqUrl.origin === self.location.origin &&
@@ -40,14 +50,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 別ドメインへの通信（オブジェクトストレージ上のUnityデータなど）を中継
+  // 別ドメインへの通信（Unityデータ倉庫など）をプロキシ経由で中継
   if (reqUrl.origin !== self.location.origin) {
-    if (event.request.mode === "navigate") {
-      event.respondWith(
-        fetch(`${self.location.origin}/proxy?url=${encodeURIComponent(reqUrl.href)}`)
-      );
-      return;
-    }
     event.respondWith(forwardRequest(event.request, reqUrl.href));
     return;
   }
@@ -63,7 +67,7 @@ self.addEventListener("fetch", (event) => {
         return;
       }
     } catch (e) {
-      // 失敗時はそのまま通す
+      // 解決できない場合はそのまま通す
     }
   }
 });
