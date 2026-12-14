@@ -161,3 +161,72 @@ app.all("/proxy", async (req, res) => {
     }
 
     const upstream = await fetch(targetUrl, fetchOptions);
+    res.status(upstream.status);
+
+    const upstreamEncoding = upstream.headers.get("content-encoding");
+    upstream.headers.forEach((value, key) => {
+      if (!EXCLUDED_HEADERS.has(key.toLowerCase())) {
+        res.setHeader(key, value);
+      }
+    });
+    res.setHeader("Access-Control-Allow-Origin", "*");
+
+    const finalUrl = upstream.url || targetUrl;
+    const pathname = new URL(finalUrl).pathname.toLowerCase();
+    const contentType = upstream.headers.get("content-type") || "";
+
+    // Nodeのfetchが解凍済みのときだけUnityのWASM/JS形式を補正する
+    if (pathname.endsWith(".wasm") || (upstreamEncoding && /\.wasm\.(gz|br)$/i.test(pathname))) {
+      res.setHeader("Content-Type", "application/wasm");
+    } else if (pathname.endsWith(".js") || (upstreamEncoding && /\.js\.(gz|br)$/i.test(pathname))) {
+      res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+    }
+
+    if (contentType.includes("text/html")) {
+      let html = await upstream.text();
+
+      html = html.replace(
+        /(<iframe\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2/gi,
+        (match, prefix, quote, srcVal) => {
+          const t = srcVal.trim();
+          if (/^(about:|javascript:|data:|blob:|\/proxy\?)/i.test(t)) {
+            return match;
+          }
+          try {
+            const abs = new URL(t, finalUrl).href;
+            return `${prefix}${quote}/proxy?url=${encodeURIComponent(abs)}${quote}`;
+          } catch {
+            return match;
+          }
+        }
+      );
+
+      const inject = `<base href="${finalUrl}">\n${buildHelperScript(finalUrl)}`;
+      if (/<head[^>]*>/i.test(html)) {
+        html = html.replace(/<head[^>]*>/i, (match) => `${match}\n${inject}`);
+      } else {
+        html = inject + html;
+      }
+      return res.send(html);
+    }
+
+    if (
+      req.method === "GET" &&
+      /(image\/|font\/|text\/css|javascript|application\/wasm|octet-stream)/i.test(contentType)
+    ) {
+      res.setHeader("Cache-Control", "public, max-age=86400");
+    }
+
+    if (upstream.body) {
+      Readable.fromWeb(upstream.body).pipe(res);
+    } else {
+      res.end();
+    }
+  } catch (err) {
+    res.status(502).send("読み込みに失敗しました: " + err.message);
+  }
+});
+
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
+});
